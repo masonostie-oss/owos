@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package owos.v1;
+
+option csharp_namespace = "Owos.Api.V1";
+
+// Settings service, API level 1.
+// Level 1 rule: only add new calls and fields. Never rename, renumber or remove one.
+//
+// Two kinds of key:
+//   owos.<name>  System settings, shared by everyone. Example: owos.display.theme
+//                Reading needs settings.read. Writing needs settings.write.
+//   <name>       The calling app's own settings. Example: sort_order
+//                No permission needed. owosd files them under the app's id
+//                (shown in logs as app.<id>.<name>), so apps never see each other's.
+//
+// Key names: lowercase letters, digits, _ and -, in parts split by dots.
+// At most 128 characters. "owos" on its own is reserved.
+service Settings {
+  // Reads one key. A key with no value comes back with value left out.
+  rpc Get(GetSettingRequest) returns (Setting);
+
+  // Writes one key. Leave value out to clear the key.
+  // A key keeps its type: a string key can't be set to a number until it is cleared.
+  rpc Set(SetSettingRequest) returns (Setting);
+
+  // Streams every change to keys under a prefix, as it happens. No polling.
+  rpc Watch(WatchSettingsRequest) returns (stream Setting);
+}
+
+// One typed value. Exactly one of these is set.
+message SettingValue {
+  oneof kind {
+    bool bool_value = 1;
+    int64 int_value = 2;
+    double double_value = 3;
+    string string_value = 4;
+  }
+}
+
+message Setting {
+  string key = 1;          // as the app wrote it: "owos.display.theme" or "sort_order"
+  SettingValue value = 2;  // left out = the key has no value (never set, or cleared)
+}
+
+message GetSettingRequest {
+  string key = 1;
+}
+
+message SetSettingRequest {
+  string key = 1;
+  SettingValue value = 2;  // leave out to clear the key
+}
+
+message WatchSettingsRequest {
+  // "owos.display." = system keys under owos.display
+  // "owos."         = all system keys
+  // ""              = all of the calling app's own keys
+  string prefix = 1;
+
+  // true = first send the current value of every matching key, then the changes.
+  bool include_current = 2;
+}
