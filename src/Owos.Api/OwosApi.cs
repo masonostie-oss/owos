@@ -11,6 +11,15 @@ public static class OwosApi
     /// <summary>owosd puts the socket path in this variable when it launches an app.</summary>
     public const string SocketEnvVar = "OWOS_SOCKET";
 
+    /// <summary>owosd puts the app's launch token in this variable when it launches an app.</summary>
+    public const string TokenEnvVar = "OWOS_TOKEN";
+
+    /// <summary>
+    /// The gRPC header the SDK sends the launch token in, on every call.
+    /// gRPC header names are always lowercase.
+    /// </summary>
+    public const string TokenHeader = "owos-token";
+
     /// <summary>
     /// The socket path: OWOS_SOCKET if set, otherwise the default location.
     /// </summary>

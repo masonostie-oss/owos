@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package owos.dev.v1;
+
+option csharp_namespace = "Owos.Api.Dev";
+
+// DEVELOPMENT ONLY. This is NOT part of API level 1.
+// owosd only serves it when started in Development mode, so the
+// permission check can be tested before the real services exist.
+// Safe to delete before gen 1 ships.
+service DevCheck {
+  // Needs the dev.ping permission.
+  rpc Ping(PingRequest) returns (PingReply);
+}
+
+message PingRequest {}
+
+message PingReply {
+  string message = 1;
+}
