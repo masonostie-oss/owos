@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Owos.Api/Owos.Api.csproj" />
+    <Project Path="src/Owos.Sdk/Owos.Sdk.csproj" />
+    <Project Path="src/Owosd/Owosd.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Owos.TestClient/Owos.TestClient.csproj" />
+  </Folder>
+</Solution>
