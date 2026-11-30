@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Owos.Api;
+using Owosd.Security;
 using Owosd.Services;
 
 var socketPath = OwosApi.ResolveSocketPath();
@@ -13,11 +14,22 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     kestrel.ListenUnixSocket(socketPath, listen => listen.Protocols = HttpProtocols.Http2);
 });
 
-builder.Services.AddGrpc();
+// One token registry for the whole daemon.
+builder.Services.AddSingleton<TokenRegistry>();
+
+// Every call goes through the permission check first.
+builder.Services.AddGrpc(grpc => grpc.Interceptors.Add<PermissionInterceptor>());
 
 var app = builder.Build();
 
 app.MapGrpcService<AppsService>();
+
+if (app.Environment.IsDevelopment())
+{
+    // Test-only pieces. A normal (Production) owosd never has these.
+    LoadDevGrants(app);
+    app.MapGrpcService<DevCheckService>();
+}
 
 app.Logger.LogInformation(
     "owosd listening on {SocketPath} (API level {Level})", socketPath, OwosApi.Level);
@@ -44,4 +56,19 @@ static void PrepareSocket(string path)
     {
         File.Delete(path);
     }
+}
+
+static void LoadDevGrants(WebApplication app)
+{
+    var grants = app.Configuration.GetSection("Owosd:DevGrants").Get<List<DevGrant>>() ?? [];
+    var registry = app.Services.GetRequiredService<TokenRegistry>();
+
+    foreach (var grant in grants)
+    {
+        registry.AddFixed(grant.Token, grant.AppId, grant.Permissions ?? []);
+    }
+
+    app.Logger.LogWarning(
+        "Development mode: {Count} fixed test tokens loaded. Never run like this on a real device.",
+        grants.Count);
 }
