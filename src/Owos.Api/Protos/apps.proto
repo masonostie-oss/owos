@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package owos.v1;
+
+option csharp_namespace = "Owos.Api.V1";
+
+// Apps service, API level 1.
+// Level 1 rule: only add new calls and fields. Never rename, renumber or remove one.
+// List, Launch, Stop and WatchLifecycle are added in M5.
+service Apps {
+  // Which OS and API level this device runs.
+  rpc GetSystemInfo(GetSystemInfoRequest) returns (SystemInfo);
+}
+
+// Empty for now. Kept as its own message so fields can be added later.
+message GetSystemInfoRequest {}
+
+message SystemInfo {
+  int32 api_level = 1;        // 1 for gen 1
+  string os_name = 2;         // "OWOS"
+  string os_version = 3;      // "1"
+  string daemon_version = 4;  // owosd build, e.g. "1.0.0-alpha.1"
+}
