@@ -11,7 +11,7 @@ namespace Owosd.Services;
 /// </summary>
 public sealed class AppsService : Apps.AppsBase
 {
-    private const string DaemonVersion = "1.0.0-alpha.2";
+    private const string DaemonVersion = "1.0.0-alpha.3";
 
     [AnyApp]
     public override Task<SystemInfo> GetSystemInfo(GetSystemInfoRequest request, ServerCallContext context)
