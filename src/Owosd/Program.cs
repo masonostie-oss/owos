@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Owos.Api;
 using Owosd.Security;
 using Owosd.Services;
+using Owosd.Storage;
 
 var socketPath = OwosApi.ResolveSocketPath();
 PrepareSocket(socketPath);
@@ -17,12 +18,22 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 // One token registry for the whole daemon.
 builder.Services.AddSingleton<TokenRegistry>();
 
+// Settings: kept on disk in settings.db, and every change sent live to Watch streams.
+builder.Services.AddSingleton(_ => new SettingsStore(Path.Combine(OwosdPaths.DataDir(), "settings.db")));
+builder.Services.AddSingleton<SettingsHub>();
+
 // Every call goes through the permission check first.
 builder.Services.AddGrpc(grpc => grpc.Interceptors.Add<PermissionInterceptor>());
 
 var app = builder.Build();
 
+// Open the settings database now, so a problem with it stops owosd at startup
+// instead of on the first app's call.
+var settingsStore = app.Services.GetRequiredService<SettingsStore>();
+app.Logger.LogInformation("Settings stored in {DatabasePath}", settingsStore.DatabasePath);
+
 app.MapGrpcService<AppsService>();
+app.MapGrpcService<SettingsService>();
 
 if (app.Environment.IsDevelopment())
 {
