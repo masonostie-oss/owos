@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Uses the very same checker source as owosd, so what this tool proves is what owosd will do. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\Owosd\Security\IPassphraseChecker.cs" Link="IPassphraseChecker.cs" />
+    <Compile Include="..\..\src\Owosd\Security\PamPassphraseChecker.cs" Link="PamPassphraseChecker.cs" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
