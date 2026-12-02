@@ -3,7 +3,7 @@ using Owos.Api.Dev;
 using Owos.Api.V1;
 using Owos.Sdk;
 
-// M2 + M3 check. Start owosd in Development mode first:
+// M2 + M3 + M4 (notifications) check. Start owosd in Development mode first:
 //   dotnet run --project src/Owosd -- --environment Development
 // Then run this. Every line should say PASS.
 // Then restart owosd and run it again with "restart" to check that settings were saved:
@@ -165,7 +165,186 @@ await ExpectRefused("Changing a key's type is refused", "dev-full", StatusCode.F
 await ExpectRefused("A badly formed key is refused", "dev-full", StatusCode.InvalidArgument,
     owos => owos.GetSettingAsync("Bad Key!"));
 
-// 12. Save a value for the restart check.
+// ----- M4: Notifications -----
+// dev-poster and dev-poster2 can post. dev-shell has notifications.manage, like the OWL shell.
+
+// 12. Post with the permission works, and owosd fills in the id, app and time.
+await Check("Post with the permission works", async () =>
+{
+    using var poster = OwosClient.Connect(token: "dev-poster");
+    var posted = await poster.PostNotificationAsync("Test title", "Test body");
+    await poster.DismissNotificationAsync(posted.Id);
+
+    if (posted.Id.Length == 0
+        || posted.AppId != "dev.test.poster"
+        || posted.Title != "Test title"
+        || posted.Body != "Test body"
+        || posted.PostedAt is null)
+    {
+        throw new Exception($"unexpected notification: {posted}");
+    }
+
+    return $"{posted.Id} from {posted.AppId}";
+});
+
+// 13. Post without notifications.post is refused.
+await ExpectRefused("Post without notifications.post is refused", "dev-none", StatusCode.PermissionDenied,
+    owos => owos.PostNotificationAsync("Nope"));
+
+// 14-16. Bad input is refused.
+await ExpectRefused("An empty title is refused", "dev-poster", StatusCode.InvalidArgument,
+    owos => owos.PostNotificationAsync("   ", "body"));
+
+await ExpectRefused("A title over 80 characters is refused", "dev-poster", StatusCode.InvalidArgument,
+    owos => owos.PostNotificationAsync(new string('x', 81)));
+
+await ExpectRefused("A body over 400 characters is refused", "dev-poster", StatusCode.InvalidArgument,
+    owos => owos.PostNotificationAsync("Fine title", new string('x', 401)));
+
+// 17. Watching needs notifications.manage. The refusal arrives when the stream is first read.
+await ExpectRefused("Watch without notifications.manage is refused", "dev-poster", StatusCode.PermissionDenied,
+    async owos =>
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await foreach (var _ in owos.WatchNotificationsAsync(cancellationToken: timeout.Token))
+        {
+        }
+    });
+
+// 18. The main M4 test: a post and a dismissal reach the shell's Watch, in order.
+await Check("A post and a dismissal reach the shell's Watch, in order", async () =>
+{
+    using var poster = OwosClient.Connect(token: "dev-poster");
+    using var shell = OwosClient.Connect(token: "dev-shell");
+
+    // Active notifications arrive first, oldest to newest. The anchor is the newest,
+    // so once it arrives the Watch is live.
+    var anchor = await poster.PostNotificationAsync("anchor", "the newest active notification");
+
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    await using var events = shell
+        .WatchNotificationsAsync(includeCurrent: true, timeout.Token)
+        .GetAsyncEnumerator();
+
+    await SkipUntilPostedAsync(events, anchor.Id);
+
+    var hello = await poster.PostNotificationAsync("Hello", "from dev-poster");
+    ExpectEvent(await NextAsync(events), NotificationEvent.Types.Kind.Posted, hello.Id, "Hello");
+
+    await poster.DismissNotificationAsync(hello.Id);
+    ExpectEvent(await NextAsync(events), NotificationEvent.Types.Kind.Dismissed, hello.Id, "Hello");
+
+    await poster.DismissNotificationAsync(anchor.Id);
+    ExpectEvent(await NextAsync(events), NotificationEvent.Types.Kind.Dismissed, anchor.Id, "anchor");
+
+    return "posted, dismissed";
+});
+
+// 19. Apps can dismiss only their own. The shell can dismiss any.
+await Check("Apps dismiss their own notifications; the shell dismisses any", async () =>
+{
+    using var owner = OwosClient.Connect(token: "dev-poster");
+    using var other = OwosClient.Connect(token: "dev-poster2");
+    using var shell = OwosClient.Connect(token: "dev-shell");
+
+    var first = await owner.PostNotificationAsync("mine");
+
+    if (await other.DismissNotificationAsync(first.Id))
+    {
+        throw new Exception("dev.test.poster2 dismissed another app's notification");
+    }
+
+    if (!await shell.DismissNotificationAsync(first.Id))
+    {
+        throw new Exception("the shell could not dismiss it");
+    }
+
+    var second = await owner.PostNotificationAsync("mine again");
+
+    if (!await owner.DismissNotificationAsync(second.Id))
+    {
+        throw new Exception("the owner could not dismiss its own notification");
+    }
+
+    if (await owner.DismissNotificationAsync(second.Id))
+    {
+        throw new Exception("a notification was dismissed twice");
+    }
+
+    return "other app no, shell yes, owner yes, twice no";
+});
+
+// 20. An unknown id is not an error. It just says nothing was dismissed.
+await Check("Dismissing an unknown id says dismissed = false", async () =>
+{
+    using var owos = OwosClient.Connect(token: "dev-poster");
+
+    if (await owos.DismissNotificationAsync("n999999999"))
+    {
+        throw new Exception("an unknown id was reported as dismissed");
+    }
+
+    return "false";
+});
+
+// 21. An app keeps at most 50 active notifications. The 51st removes its oldest.
+await Check("An app's 51st notification removes its oldest", async () =>
+{
+    using var spammer = OwosClient.Connect(token: "dev-poster2");
+    using var poster = OwosClient.Connect(token: "dev-poster");
+    using var shell = OwosClient.Connect(token: "dev-shell");
+
+    for (var i = 0; i <= 50; i++)
+    {
+        await spammer.PostNotificationAsync($"cap-{i}");
+    }
+
+    var anchor = await poster.PostNotificationAsync("anchor", "the newest active notification");
+
+    // Read the active list up to the anchor, keeping dev.test.poster2's notifications.
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    await using var events = shell
+        .WatchNotificationsAsync(includeCurrent: true, timeout.Token)
+        .GetAsyncEnumerator();
+
+    var theirs = new List<Notification>();
+    while (true)
+    {
+        var received = await NextAsync(events);
+
+        if (received.Notification.AppId == "dev.test.poster2")
+        {
+            theirs.Add(received.Notification);
+        }
+
+        if (received.Notification.Id == anchor.Id)
+        {
+            break;
+        }
+    }
+
+    // Clean up first, so a failure below doesn't leave notifications behind.
+    foreach (var notification in theirs)
+    {
+        await shell.DismissNotificationAsync(notification.Id);
+    }
+
+    await shell.DismissNotificationAsync(anchor.Id);
+
+    if (theirs.Count != 50)
+    {
+        throw new Exception($"expected 50 active, found {theirs.Count}");
+    }
+
+    if (theirs.Any(n => n.Title == "cap-0"))
+    {
+        throw new Exception("the oldest (cap-0) was still there");
+    }
+
+    return "50 kept, cap-0 removed";
+});
+
+// 22. Save a value for the restart check.
 await Check("A value is saved for the restart check", async () =>
 {
     using var owos = OwosClient.Connect(token: "dev-full");
@@ -179,7 +358,7 @@ await Check("A value is saved for the restart check", async () =>
 });
 
 Console.WriteLine();
-Console.WriteLine(failures == 0 ? "M2 + M3 check: all PASS" : $"M2 + M3 check: {failures} FAILED");
+Console.WriteLine(failures == 0 ? "M2 + M3 + M4 check: all PASS" : $"M2 + M3 + M4 check: {failures} FAILED");
 
 if (failures == 0)
 {
@@ -225,7 +404,7 @@ async Task ExpectRefused(string name, string token, StatusCode expected, Func<Ow
     }
 }
 
-static async Task<Setting> NextAsync(IAsyncEnumerator<Setting> changes)
+static async Task<T> NextAsync<T>(IAsyncEnumerator<T> changes)
 {
     if (!await changes.MoveNextAsync())
     {
@@ -240,5 +419,27 @@ static void ExpectText(Setting setting, string key, string text)
     if (setting.Key != key || setting.Value?.StringValue != text)
     {
         throw new Exception($"expected {key} = {text}, got {setting}");
+    }
+}
+
+// Reads events until the Posted event for this id arrives.
+static async Task SkipUntilPostedAsync(IAsyncEnumerator<NotificationEvent> events, string id)
+{
+    while (true)
+    {
+        var received = await NextAsync(events);
+
+        if (received.Kind == NotificationEvent.Types.Kind.Posted && received.Notification.Id == id)
+        {
+            return;
+        }
+    }
+}
+
+static void ExpectEvent(NotificationEvent received, NotificationEvent.Types.Kind kind, string id, string title)
+{
+    if (received.Kind != kind || received.Notification.Id != id || received.Notification.Title != title)
+    {
+        throw new Exception($"expected {kind} {id} \"{title}\", got {received}");
     }
 }

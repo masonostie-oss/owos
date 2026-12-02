@@ -16,6 +16,7 @@ public sealed class OwosClient : IDisposable
     private readonly GrpcChannel _channel;
     private readonly Apps.AppsClient _apps;
     private readonly Settings.SettingsClient _settings;
+    private readonly Notifications.NotificationsClient _notifications;
 
     private OwosClient(GrpcChannel channel, string token)
     {
@@ -30,6 +31,7 @@ public sealed class OwosClient : IDisposable
 
         _apps = new Apps.AppsClient(CallInvoker);
         _settings = new Settings.SettingsClient(CallInvoker);
+        _notifications = new Notifications.NotificationsClient(CallInvoker);
     }
 
     /// <summary>The socket this client is connected to.</summary>
@@ -157,6 +159,52 @@ public sealed class OwosClient : IDisposable
     {
         await _settings.SetAsync(
             new SetSettingRequest { Key = key, Value = value }, cancellationToken: cancellationToken);
+    }
+
+    // ----- Notifications -----
+    // Posting needs notifications.post. Watching needs notifications.manage (the OWL shell).
+    // Any app can dismiss its own notifications; dismissing another app's needs notifications.manage.
+
+    /// <summary>
+    /// Posts a notification. The title is 1 to 80 characters and the body up to 400.
+    /// Returns it as stored, with its id. An app keeps at most 50 active;
+    /// posting more removes its oldest.
+    /// </summary>
+    public async Task<Notification> PostNotificationAsync(
+        string title, string body = "", CancellationToken cancellationToken = default)
+    {
+        return await _notifications.PostAsync(
+            new PostNotificationRequest { Title = title, Body = body },
+            cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes a notification by id. Returns false if there was no such notification
+    /// (or it isn't yours to dismiss).
+    /// </summary>
+    public async Task<bool> DismissNotificationAsync(string id, CancellationToken cancellationToken = default)
+    {
+        var reply = await _notifications.DismissAsync(
+            new DismissNotificationRequest { Id = id }, cancellationToken: cancellationToken);
+        return reply.Dismissed;
+    }
+
+    /// <summary>
+    /// Every notification posted or dismissed by any app, as it happens. Runs until cancelled.
+    /// includeCurrent = first get every active notification as a Posted event.
+    /// </summary>
+    public async IAsyncEnumerable<NotificationEvent> WatchNotificationsAsync(
+        bool includeCurrent = false,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        using var call = _notifications.Watch(
+            new WatchNotificationsRequest { IncludeCurrent = includeCurrent },
+            cancellationToken: cancellationToken);
+
+        await foreach (var change in call.ResponseStream.ReadAllAsync(cancellationToken))
+        {
+            yield return change;
+        }
     }
 
     public void Dispose() => _channel.Dispose();
