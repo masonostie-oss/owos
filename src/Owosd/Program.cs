@@ -22,6 +22,9 @@ builder.Services.AddSingleton<TokenRegistry>();
 builder.Services.AddSingleton(_ => new SettingsStore(Path.Combine(OwosdPaths.DataDir(), "settings.db")));
 builder.Services.AddSingleton<SettingsHub>();
 
+// Notifications: kept in memory only, and every post and dismissal sent live to Watch streams.
+builder.Services.AddSingleton<NotificationHub>();   // NEW
+
 // Every call goes through the permission check first.
 builder.Services.AddGrpc(grpc => grpc.Interceptors.Add<PermissionInterceptor>());
 
@@ -34,6 +37,7 @@ app.Logger.LogInformation("Settings stored in {DatabasePath}", settingsStore.Dat
 
 app.MapGrpcService<AppsService>();
 app.MapGrpcService<SettingsService>();
+app.MapGrpcService<NotificationsService>();         // NEW
 
 if (app.Environment.IsDevelopment())
 {
