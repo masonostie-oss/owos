@@ -1,0 +1,9 @@
+#%PAM-1.0
+# PAM service "owos": how owosd checks the passphrase when the device is unlocked.
+# Install as /etc/pam.d/owos (owned by root, mode 644).
+#
+# It asks pam_unix directly, the plain Linux password check, and not system-auth.
+# On purpose: Fedora's system-auth also runs pam_faillock, which locks the whole
+# account after a few wrong tries and would block the real login too.
+# owosd has its own throttle instead: 5 wrong tries in a row, then a 30 second block.
+auth    required    pam_unix.so
