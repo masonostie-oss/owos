@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Owos.Api;
+using Owosd.Hardware;   // NEW
 using Owosd.Security;
 using Owosd.Services;
 using Owosd.Storage;
@@ -23,7 +24,12 @@ builder.Services.AddSingleton(_ => new SettingsStore(Path.Combine(OwosdPaths.Dat
 builder.Services.AddSingleton<SettingsHub>();
 
 // Notifications: kept in memory only, and every post and dismissal sent live to Watch streams.
-builder.Services.AddSingleton<NotificationHub>();   // NEW
+builder.Services.AddSingleton<NotificationHub>();
+
+// Status: the hub keeps the latest battery and Wi-Fi state; the worker runs the source that reports it.
+builder.Services.AddSingleton<StatusHub>();                            // NEW
+builder.Services.AddSingleton<IStatusSource, FakeStatusSource>();      // NEW (4c-4 swaps in the Linux source)
+builder.Services.AddHostedService<StatusWorker>();                     // NEW
 
 // Every call goes through the permission check first.
 builder.Services.AddGrpc(grpc => grpc.Interceptors.Add<PermissionInterceptor>());
@@ -37,7 +43,8 @@ app.Logger.LogInformation("Settings stored in {DatabasePath}", settingsStore.Dat
 
 app.MapGrpcService<AppsService>();
 app.MapGrpcService<SettingsService>();
-app.MapGrpcService<NotificationsService>();         // NEW
+app.MapGrpcService<NotificationsService>();
+app.MapGrpcService<StatusService>();                                   // NEW
 
 if (app.Environment.IsDevelopment())
 {

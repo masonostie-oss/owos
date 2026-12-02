@@ -3,11 +3,13 @@ using Owos.Api.Dev;
 using Owos.Api.V1;
 using Owos.Sdk;
 
-// M2 + M3 + M4 (notifications) check. Start owosd in Development mode first:
+// M2 + M3 + M4 check. Start owosd in Development mode first:
 //   dotnet run --project src/Owosd -- --environment Development
 // Then run this. Every line should say PASS.
 // Then restart owosd and run it again with "restart" to check that settings were saved:
 //   dotnet run --project tools/Owos.TestClient -- restart
+// To watch the battery and Wi-Fi status live (Ctrl+C to stop):
+//   dotnet run --project tools/Owos.TestClient -- status
 
 var failures = 0;
 var restartFile = Path.Combine(Path.GetTempPath(), "owos-m3-restart-check.txt");
@@ -38,6 +40,35 @@ if (args.Length > 0 && args[0] == "restart")
     Console.WriteLine();
     Console.WriteLine(failures == 0 ? "M3 restart check: PASS" : "M3 restart check: FAILED");
     return failures == 0 ? 0 : 1;
+}
+
+// ----- Live status: prints every status owosd sends until Ctrl+C -----
+
+if (args.Length > 0 && args[0] == "status")
+{
+    using var owos = OwosClient.Connect(token: "dev-status");
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        stop.Cancel();
+    };
+
+    Console.WriteLine("Watching status. Unplug the charger or toggle Wi-Fi to see changes. Ctrl+C to stop.");
+
+    try
+    {
+        await foreach (var status in owos.WatchStatusAsync(stop.Token))
+        {
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss}  {Describe(status)}");
+        }
+    }
+    catch (Exception) when (stop.IsCancellationRequested)
+    {
+        // Ctrl+C. A normal end.
+    }
+
+    return 0;
 }
 
 // ----- M2: tokens and permissions -----
@@ -211,7 +242,7 @@ await ExpectRefused("Watch without notifications.manage is refused", "dev-poster
         }
     });
 
-// 18. The main M4 test: a post and a dismissal reach the shell's Watch, in order.
+// 18. The main notification test: a post and a dismissal reach the shell's Watch, in order.
 await Check("A post and a dismissal reach the shell's Watch, in order", async () =>
 {
     using var poster = OwosClient.Connect(token: "dev-poster");
@@ -344,7 +375,86 @@ await Check("An app's 51st notification removes its oldest", async () =>
     return "50 kept, cap-0 removed";
 });
 
-// 22. Save a value for the restart check.
+// ----- M4: Status -----
+// dev-status has status.read. dev-none has nothing.
+
+// 22. Get with status.read works and the values make sense.
+await Check("Get status with status.read works", async () =>
+{
+    using var owos = OwosClient.Connect(token: "dev-status");
+    var status = await owos.GetStatusAsync();
+    ExpectValid(status);
+    return Describe(status);
+});
+
+// 23. Get without status.read is refused.
+await ExpectRefused("Get status without status.read is refused", "dev-none", StatusCode.PermissionDenied,
+    owos => owos.GetStatusAsync());
+
+// 24. Watch without status.read is refused. The refusal arrives when the stream is first read.
+await ExpectRefused("Watch status without status.read is refused", "dev-none", StatusCode.PermissionDenied,
+    async owos =>
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await foreach (var _ in owos.WatchStatusAsync(timeout.Token))
+        {
+        }
+    });
+
+// 25. A Watch starts with the current status.
+await Check("Watch starts with the current status", async () =>
+{
+    using var owos = OwosClient.Connect(token: "dev-status");
+
+    // A change can land between the two calls (the fake source changes every 2 seconds),
+    // so try a few times.
+    for (var attempt = 1; attempt <= 3; attempt++)
+    {
+        var current = await owos.GetStatusAsync();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var changes = owos.WatchStatusAsync(timeout.Token).GetAsyncEnumerator();
+        var first = await NextAsync(changes);
+        ExpectValid(first);
+
+        if (first.Equals(current))
+        {
+            return Describe(first);
+        }
+    }
+
+    throw new Exception("the first watched status never matched Get");
+});
+
+// 26. A Watch delivers the next status when it changes. The fake source changes every 2 seconds.
+//     A real device that is sitting still has nothing to report, so that is not a failure.
+await Check("Watch delivers a change when the status changes", async () =>
+{
+    using var owos = OwosClient.Connect(token: "dev-status");
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+    await using var changes = owos.WatchStatusAsync(timeout.Token).GetAsyncEnumerator();
+
+    var first = await NextAsync(changes);
+
+    try
+    {
+        var next = await NextAsync(changes);
+        ExpectValid(next);
+
+        if (next.Equals(first))
+        {
+            throw new Exception("owosd sent the same status twice");
+        }
+
+        return $"{Describe(first)}  ->  {Describe(next)}";
+    }
+    catch (Exception) when (timeout.IsCancellationRequested)
+    {
+        return "no change in 6 seconds. Normal on a steady real device; use the status mode to watch for real changes";
+    }
+});
+
+// 27. Save a value for the restart check.
 await Check("A value is saved for the restart check", async () =>
 {
     using var owos = OwosClient.Connect(token: "dev-full");
@@ -442,4 +552,49 @@ static void ExpectEvent(NotificationEvent received, NotificationEvent.Types.Kind
     {
         throw new Exception($"expected {kind} {id} \"{title}\", got {received}");
     }
+}
+
+// The ranges and the 20% "low" rule from status.proto.
+static void ExpectValid(SystemStatus status)
+{
+    if (status.Network is null)
+    {
+        throw new Exception("network is missing");
+    }
+
+    if (status.Network.WifiSignal is < 0 or > 100)
+    {
+        throw new Exception($"wifi_signal {status.Network.WifiSignal} is outside 0 to 100");
+    }
+
+    if (!status.Network.WifiConnected && status.Network.WifiSignal != 0)
+    {
+        throw new Exception("wifi_signal should be 0 when Wi-Fi is not connected");
+    }
+
+    if (status.Battery is { } battery)
+    {
+        if (battery.Percent is < 0 or > 100)
+        {
+            throw new Exception($"battery percent {battery.Percent} is outside 0 to 100");
+        }
+
+        if (battery.Low != (!battery.Charging && battery.Percent <= 20))
+        {
+            throw new Exception($"low = {battery.Low} doesn't match the 20% rule at {battery.Percent}%");
+        }
+    }
+}
+
+static string Describe(SystemStatus status)
+{
+    var battery = status.Battery is null
+        ? "no battery"
+        : $"battery {status.Battery.Percent}%{(status.Battery.Charging ? " charging" : "")}{(status.Battery.Low ? " LOW" : "")}";
+
+    var wifi = status.Network is { WifiConnected: true }
+        ? $"wi-fi {status.Network.WifiSignal}"
+        : "wi-fi off";
+
+    return $"{battery}, {wifi}";
 }

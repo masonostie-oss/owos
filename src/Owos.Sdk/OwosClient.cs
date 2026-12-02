@@ -17,6 +17,7 @@ public sealed class OwosClient : IDisposable
     private readonly Apps.AppsClient _apps;
     private readonly Settings.SettingsClient _settings;
     private readonly Notifications.NotificationsClient _notifications;
+    private readonly Owos.Api.V1.Status.StatusClient _status;   // full name: Status also exists in Grpc.Core
 
     private OwosClient(GrpcChannel channel, string token)
     {
@@ -32,6 +33,7 @@ public sealed class OwosClient : IDisposable
         _apps = new Apps.AppsClient(CallInvoker);
         _settings = new Settings.SettingsClient(CallInvoker);
         _notifications = new Notifications.NotificationsClient(CallInvoker);
+       _status = new Owos.Api.V1.Status.StatusClient(CallInvoker);
     }
 
     /// <summary>The socket this client is connected to.</summary>
@@ -206,6 +208,28 @@ public sealed class OwosClient : IDisposable
             yield return change;
         }
     }
+    // ----- Status -----
+    // Battery and Wi-Fi state, for the status glyph. Both calls need status.read.
 
+    /// <summary>The current battery and Wi-Fi state. battery is null on a device with no battery.</summary>
+    public async Task<SystemStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+    {
+        return await _status.GetAsync(new GetStatusRequest(), cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// The current status first, then the new status after every change. Runs until cancelled.
+    /// A slow reader gets the latest status, not every step in between.
+    /// </summary>
+    public async IAsyncEnumerable<SystemStatus> WatchStatusAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        using var call = _status.Watch(new WatchStatusRequest(), cancellationToken: cancellationToken);
+
+        await foreach (var status in call.ResponseStream.ReadAllAsync(cancellationToken))
+        {
+            yield return status;
+        }
+    }
     public void Dispose() => _channel.Dispose();
 }
