@@ -16,6 +16,12 @@ public static class OwosPermissions
     // Notifications
     public const string NotificationsPost = "notifications.post";
 
+    /// <summary>
+    /// See every app's notifications and dismiss any of them. For the OWL shell.
+    /// Apps don't need it: they can always dismiss their own.
+    /// </summary>
+    public const string NotificationsManage = "notifications.manage";
+
     // Users
     public const string UsersRead = "users.read";
 
@@ -38,6 +44,7 @@ public static class OwosPermissions
         SettingsRead,
         SettingsWrite,
         NotificationsPost,
+        NotificationsManage,
         UsersRead,
         AppsLaunch,
         StatusRead,

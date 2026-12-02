@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package owos.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option csharp_namespace = "Owos.Api.V1";
+
+// Notifications service, API level 1.
+// Level 1 rule: only add new calls and fields. Never rename, renumber or remove one.
+//
+// Notifications belong to the user owosd runs for, and are kept in memory only:
+// they are gone after owosd restarts. An app can have at most 50 active at once.
+// Posting another removes its oldest, and Watch sees that as a DISMISSED event.
+service Notifications {
+  // Posts a notification. owosd gives it an id, stamps it with the calling app's id
+  // and the time, and sends it to every Watch. Needs notifications.post.
+  rpc Post(PostNotificationRequest) returns (Notification);
+
+  // Removes a notification. An app can dismiss its own. Dismissing any app's
+  // needs notifications.manage. No permission needed to call it.
+  // An id that doesn't exist (or isn't yours to dismiss) is not an error:
+  // the reply says dismissed = false.
+  rpc Dismiss(DismissNotificationRequest) returns (DismissNotificationReply);
+
+  // Streams every post and dismissal from every app, as it happens. No polling.
+  // Needs notifications.manage, so in practice only the OWL shell.
+  rpc Watch(WatchNotificationsRequest) returns (stream NotificationEvent);
+}
+
+message Notification {
+  string id = 1;                              // given by owosd, opaque
+  string app_id = 2;                          // the app that posted it, e.g. "owos.time"
+  string title = 3;                           // 1 to 80 characters
+  string body = 4;                            // 0 to 400 characters
+  google.protobuf.Timestamp posted_at = 5;    // set by owosd
+}
+
+message PostNotificationRequest {
+  string title = 1;
+  string body = 2;
+}
+
+message DismissNotificationRequest {
+  string id = 1;
+}
+
+message DismissNotificationReply {
+  bool dismissed = 1;  // false = there was no such notification (for you)
+}
+
+message WatchNotificationsRequest {
+  // true = first send every active notification as a POSTED event, then the changes.
+  bool include_current = 1;
+}
+
+message NotificationEvent {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    POSTED = 1;
+    DISMISSED = 2;
+  }
+
+  Kind kind = 1;
+  Notification notification = 2;  // for DISMISSED, the notification that was removed
+}
