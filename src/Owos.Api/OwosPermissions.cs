@@ -25,6 +25,11 @@ public static class OwosPermissions
     // Users
     public const string UsersRead = "users.read";
 
+    /// <summary>
+    /// Lock and unlock the device, and switch user. For the OWL shell and the Users app.
+    /// </summary>
+    public const string UsersManage = "users.manage";
+
     // Apps
     public const string AppsLaunch = "apps.launch";
 
@@ -46,6 +51,7 @@ public static class OwosPermissions
         NotificationsPost,
         NotificationsManage,
         UsersRead,
+        UsersManage,
         AppsLaunch,
         StatusRead,
         FilesDocuments,

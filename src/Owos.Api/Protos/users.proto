@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package owos.v1;
+
+option csharp_namespace = "Owos.Api.V1";
+
+// Users service, API level 1.
+// Level 1 rule: only add new calls and fields. Never rename, renumber or remove one.
+//
+// An OWL user is a local Linux account. There is one owosd per user, and "current user"
+// is the user this owosd runs for.
+//
+// The device lock belongs to owosd and is kept in memory. owosd starts locked, and
+// the OWL shell shows the lock screen while it is.
+service Users {
+  // The user this owosd runs for. Needs users.read.
+  rpc GetCurrentUser(GetCurrentUserRequest) returns (User);
+
+  // Every user on the device, the current one included. Needs users.read.
+  rpc ListUsers(ListUsersRequest) returns (ListUsersReply);
+
+  // Streams the lock state: the current one first, then every change. No polling.
+  // Needs users.read.
+  rpc WatchLock(WatchLockRequest) returns (stream LockState);
+
+  // Locks the device. Locking when already locked is fine. Needs users.manage.
+  rpc Lock(LockRequest) returns (LockState);
+
+  // Unlocks the device if the credential is right. Needs users.manage.
+  // A wrong credential is not an error: the reply says unlocked = false.
+  // After 5 wrong tries in a row owosd refuses further tries for 30 seconds
+  // with RESOURCE_EXHAUSTED.
+  rpc Unlock(UnlockRequest) returns (UnlockReply);
+
+  // Switches the screen to another user's session. Needs users.manage.
+  // FAILED_PRECONDITION if that user is not logged in (needs the login screen).
+  // NOT_FOUND if there is no such user.
+  rpc SwitchUser(SwitchUserRequest) returns (SwitchUserReply);
+}
+
+message User {
+  string id = 1;            // the account's user name, e.g. "mason". Stable.
+  string display_name = 2;  // for the lock screen and user switching. Falls back to id.
+  bool is_current = 3;      // true for the user this owosd runs for
+  bool logged_in = 4;       // has a session now, so switching to them works
+  // The accent color is added in a later level.
+}
+
+message GetCurrentUserRequest {}
+
+message ListUsersRequest {}
+
+message ListUsersReply {
+  repeated User users = 1;
+}
+
+message WatchLockRequest {}
+
+message LockState {
+  bool locked = 1;
+}
+
+message LockRequest {}
+
+// A typed credential, so new ways to unlock are added without changing the call.
+message Credential {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    PASSPHRASE = 1;
+    // PIN = 2 and FINGERPRINT = 3 are added in gen 7.
+  }
+
+  Kind kind = 1;
+  string secret = 2;  // the passphrase. owosd never stores it or writes it to a log.
+}
+
+message UnlockRequest {
+  Credential credential = 1;
+}
+
+message UnlockReply {
+  bool unlocked = 1;
+}
+
+message SwitchUserRequest {
+  string id = 1;  // User.id
+}
+
+message SwitchUserReply {}
