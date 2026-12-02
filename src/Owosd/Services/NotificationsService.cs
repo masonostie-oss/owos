@@ -3,6 +3,7 @@ using Owos.Api;
 using Owos.Api.V1;
 using Owosd.Security;
 using Owosd.Storage;
+using Status = Grpc.Core.Status;
 
 namespace Owosd.Services;
 

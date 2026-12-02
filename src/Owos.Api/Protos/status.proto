@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package owos.v1;
+
+option csharp_namespace = "Owos.Api.V1";
+
+// Status service, API level 1. Read-only battery and Wi-Fi state, for the status glyph.
+// Level 1 rule: only add new calls and fields. Never rename, renumber or remove one.
+// Both calls need the status.read permission.
+service Status {
+  // The current status.
+  rpc Get(GetStatusRequest) returns (SystemStatus);
+
+  // Streams the current status first, then the new status after every change. No polling.
+  // A watcher that is slow to read is sent the latest status, not every step in between.
+  rpc Watch(WatchStatusRequest) returns (stream SystemStatus);
+}
+
+message GetStatusRequest {}
+
+message WatchStatusRequest {}
+
+message SystemStatus {
+  Battery battery = 1;  // left out = this device has no battery
+  Network network = 2;
+  // Field 3 is kept for cellular, added in the level where cellular ships.
+}
+
+message Battery {
+  int32 percent = 1;   // 0 to 100
+  bool charging = 2;
+  bool low = 3;        // set by owosd: 20% or less and not charging
+}
+
+message Network {
+  bool wifi_connected = 1;
+  int32 wifi_signal = 2;  // 0 to 100. 0 when not connected.
+}
