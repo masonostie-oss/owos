@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Owos.Api;
-using Owosd.Hardware;   // NEW
+using Owosd.Hardware;
 using Owosd.Security;
 using Owosd.Services;
 using Owosd.Storage;
@@ -27,9 +27,22 @@ builder.Services.AddSingleton<SettingsHub>();
 builder.Services.AddSingleton<NotificationHub>();
 
 // Status: the hub keeps the latest battery and Wi-Fi state; the worker runs the source that reports it.
-builder.Services.AddSingleton<StatusHub>();                            // NEW
-builder.Services.AddSingleton<IStatusSource, FakeStatusSource>();      // NEW (4c-4 swaps in the Linux source)
-builder.Services.AddHostedService<StatusWorker>();                     // NEW
+// The source is "linux" (UPower and NetworkManager) on Linux and "fake" elsewhere.
+// Force one with the setting Owosd:Status:Source, e.g. --Owosd:Status:Source=fake
+var statusSource = builder.Configuration["Owosd:Status:Source"]
+    ?? (OperatingSystem.IsLinux() ? "linux" : "fake");
+
+if (statusSource == "fake")
+{
+    builder.Services.AddSingleton<IStatusSource, FakeStatusSource>();
+}
+else
+{
+    builder.Services.AddSingleton<IStatusSource, LinuxStatusSource>();
+}
+
+builder.Services.AddSingleton<StatusHub>();
+builder.Services.AddHostedService<StatusWorker>();
 
 // Every call goes through the permission check first.
 builder.Services.AddGrpc(grpc => grpc.Interceptors.Add<PermissionInterceptor>());
@@ -40,11 +53,12 @@ var app = builder.Build();
 // instead of on the first app's call.
 var settingsStore = app.Services.GetRequiredService<SettingsStore>();
 app.Logger.LogInformation("Settings stored in {DatabasePath}", settingsStore.DatabasePath);
+app.Logger.LogInformation("Status source: {Source}", statusSource);
 
 app.MapGrpcService<AppsService>();
 app.MapGrpcService<SettingsService>();
 app.MapGrpcService<NotificationsService>();
-app.MapGrpcService<StatusService>();                                   // NEW
+app.MapGrpcService<StatusService>();
 
 if (app.Environment.IsDevelopment())
 {
